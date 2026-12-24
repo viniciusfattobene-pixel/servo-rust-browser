@@ -7,6 +7,7 @@ on:
       - README.md
       - .github/workflows/validate-artifact.yml
       - .github/workflows/linux-benchmark.yml
+      - .github/workflows/publish-release.yml
       - benchmark/run-linux.py
   workflow_dispatch:
 
