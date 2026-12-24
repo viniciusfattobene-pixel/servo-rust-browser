@@ -68,6 +68,12 @@ jobs:
           } finally {
             Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
           }
+          $diagnostics = Join-Path $pwd.Path 'dist\benchmark-diagnostics'
+          New-Item -ItemType Directory -Force -Path $diagnostics | Out-Null
+          Get-ChildItem (Join-Path $env:RUNNER_TEMP 'benchmark-work') -File -Include '*.out.txt', '*.err.txt' -Recurse |
+            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $diagnostics }
+          Get-ChildItem $diagnostics -Filter 'Servo-Rust-Browser-*.err.txt' |
+            ForEach-Object { Write-Host "Diagnóstico $($_.Name):"; Get-Content -LiteralPath $_.FullName -Tail 30 }
 
       - name: Capture the interface model on the VM
         shell: pwsh
@@ -100,6 +106,7 @@ jobs:
           path: |
             dist/ServoRustBrowser-Setup-*-x64.exe
             dist/benchmark-results.csv
+            dist/benchmark-diagnostics/
             dist/modelo-interface-vm.png
           if-no-files-found: warn
           retention-days: 30
