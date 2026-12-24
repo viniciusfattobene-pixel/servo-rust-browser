@@ -5,6 +5,18 @@
 use std::error::Error;
 use url::Url;
 
+pub(super) fn internal_html_url(html: &str) -> Result<Url, Box<dyn Error>> {
+    // In data: URLs, '+' is literal, so encode spaces explicitly.
+    let encoded = url::form_urlencoded::byte_serialize(html.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20");
+    Ok(Url::parse(&format!("data:text/html;charset=utf-8,{encoded}"))?)
+}
+
+pub(super) fn home_page_url() -> Result<Url, Box<dyn Error>> {
+    internal_html_url(include_str!("start_page.html"))
+}
+
 pub(super) fn google_search_url(query: &str) -> Result<Url, Box<dyn Error>> {
     let query = query.trim();
     if query.is_empty() {
@@ -67,6 +79,24 @@ mod tests {
     #[test]
     fn non_web_scheme_is_rejected() {
         assert!(resolve_input("file:///private.txt").is_err());
+    }
+
+    #[test]
+    fn home_is_local_and_searches_google() {
+        let home = home_page_url().unwrap();
+        assert_eq!(home.scheme(), "data");
+        let page = include_str!("start_page.html");
+        assert!(page.contains("action=\"https://www.google.com/search\""));
+        assert!(page.contains("name=\"q\""));
+        assert!(page.contains("autofocus"));
+    }
+
+    #[test]
+    fn internal_page_preserves_plus_and_spaces() {
+        let page = internal_html_url("<p>a + b</p>").unwrap();
+        assert!(page.as_str().contains("%2B"));
+        assert!(page.as_str().contains("%20"));
+        assert!(!page.as_str().contains("<"));
     }
 
     #[test]
