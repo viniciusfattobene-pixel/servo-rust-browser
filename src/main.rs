@@ -6,12 +6,13 @@ use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::rc::Rc;
 
+use embedder_traits::user_contents::UserScript;
 use euclid::Scale;
 use servo::{
     Code, InputEvent, Key, KeyState, KeyboardEvent, Location, Modifiers as ServoModifiers,
     MouseButton as ServoMouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
-    NamedKey as ServoNamedKey, RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder,
-    WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
+    NamedKey as ServoNamedKey, RenderingContext, Servo, ServoBuilder, UserContentManager, WebView,
+    WebViewBuilder, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
 use url::Url;
 use webrender_api::units::DevicePoint;
@@ -22,41 +23,11 @@ use winit::keyboard::{Key as WinitKey, KeyLocation, ModifiersState, PhysicalKey}
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Window, WindowId};
 
+mod navigation;
+use navigation::{google_search_url, resolve_input};
+
 const HOME: &str = "https://www.google.com/";
-
-fn google_search_url(query: &str) -> Result<Url, Box<dyn Error>> {
-    let query = query.trim();
-    if query.is_empty() {
-        return Err("digite uma pesquisa".into());
-    }
-    Ok(Url::parse_with_params(
-        "https://www.google.com/search",
-        &[("q", query)],
-    )?)
-}
-
-fn resolve_input(input: &str) -> Result<Url, Box<dyn Error>> {
-    let input = input.trim();
-    if input.is_empty() {
-        return Err("digite uma URL ou pesquisa".into());
-    }
-    let looks_like_url = input.contains("://")
-        || input.starts_with("localhost")
-        || (!input.chars().any(char::is_whitespace) && input.contains('.'));
-    if !looks_like_url {
-        return google_search_url(input);
-    }
-    let value = if input.contains("://") {
-        input.to_owned()
-    } else {
-        format!("https://{input}")
-    };
-    let url = Url::parse(&value)?;
-    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
-        return Err("somente URLs HTTP/HTTPS são aceitas".into());
-    }
-    Ok(url)
-}
+const CREDIT: &str = "Project by: Vinicius Fattobene";
 
 fn main() -> Result<(), Box<dyn Error>> {
     rustls::crypto::aws_lc_rs::default_provider()
@@ -114,7 +85,7 @@ impl Browser {
             let page = page.as_deref().unwrap_or("Servo Rust Browser");
             format!("{page} — {}", self.current_url.borrow())
         };
-        self.window.set_title(&title);
+        self.window.set_title(&format!("{CREDIT} | {title}"));
     }
 
     fn current_point(&self) -> servo::WebViewPoint {
@@ -153,8 +124,9 @@ impl Browser {
                             }
                         }
                         Err(error) => {
-                            self.window
-                                .set_title(&format!("Entrada inválida: {error} — {value}"));
+                            self.window.set_title(&format!(
+                                "{CREDIT} | Entrada inválida: {error} — {value}"
+                            ));
                             return;
                         }
                     }
@@ -315,7 +287,7 @@ impl ApplicationHandler<WakerEvent> for App {
         };
         let display_handle = event_loop.display_handle().expect("display indisponível");
         let window = event_loop
-            .create_window(Window::default_attributes().with_title("Servo Rust Browser"))
+            .create_window(Window::default_attributes().with_title(CREDIT))
             .expect("falha ao criar janela");
         let window_handle = window.window_handle().expect("janela indisponível");
         let rendering_context = Rc::new(
@@ -342,10 +314,16 @@ impl ApplicationHandler<WakerEvent> for App {
             page_title: RefCell::new(None),
             animating: Cell::new(false),
         });
+        let content_manager = Rc::new(UserContentManager::new(&browser.servo));
+        content_manager.add_script(Rc::new(UserScript::new(
+            include_str!("badge.js").to_owned(),
+            None,
+        )));
         let webview = WebViewBuilder::new(&browser.servo, browser.rendering_context.clone())
             .url(initial_url.clone())
             .hidpi_scale_factor(Scale::new(browser.window.scale_factor() as f32))
             .delegate(browser.clone())
+            .user_content_manager(content_manager)
             .build();
         *browser.webview.borrow_mut() = Some(webview);
         browser.update_title();

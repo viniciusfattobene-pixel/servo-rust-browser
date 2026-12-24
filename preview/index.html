@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Servo Rust Browser — modelo visual</title>
+<style>
+  :root { color-scheme: light; font-family: "Segoe UI", Inter, system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #dfe5ec; color: #172033; }
+  .frame { width: min(1180px, calc(100vw - 64px)); min-height: min(760px, calc(100vh - 64px)); margin: 32px auto; overflow: hidden; border: 1px solid #aeb8c6; border-radius: 17px; background: #f7f9fc; box-shadow: 0 24px 80px #17203330, 0 5px 16px #17203314; }
+  .titlebar { display: flex; align-items: center; justify-content: space-between; height: 43px; padding: 0 16px; background: #121b2c; color: #e7edf7; }
+  .brand { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 700; letter-spacing: .01em; }
+  .brand-mark { width: 14px; height: 14px; border: 4px solid #f59e0b; border-radius: 50%; }
+  .model-label { color: #9eacc1; font-size: 11px; font-weight: 500; }
+  .windows { display: flex; gap: 14px; color: #9eacc1; font-size: 13px; }
+  .toolbar { display: flex; align-items: center; gap: 12px; height: 70px; padding: 12px 19px; border-bottom: 1px solid #dfe5ec; background: #fff; }
+  .toolbar button { width: 35px; height: 35px; border: 0; border-radius: 9px; background: transparent; color: #5b6b80; font: 20px/1 system-ui; }
+  .toolbar button:hover { background: #edf2f7; }
+  .address { display: flex; align-items: center; gap: 10px; height: 42px; flex: 1; padding: 0 14px; border: 1px solid #dce4ec; border-radius: 10px; background: #f2f5f9; color: #607087; }
+  .address span { font-size: 14px; }
+  .address input { width: 100%; border: 0; outline: 0; background: transparent; color: #243248; font: 13px system-ui; }
+  .toolbar .go { width: auto; padding: 0 15px; background: #203457; color: white; font: 600 12px system-ui; }
+  main { position: relative; display: grid; place-items: center; min-height: 610px; padding: 60px 30px 95px; background: radial-gradient(circle at 50% 34%, #fff 0%, #f5f8fc 40%, #e8eef5 100%); }
+  .content { width: min(620px, 100%); text-align: center; }
+  .eyebrow { display: inline-flex; gap: 8px; align-items: center; padding: 7px 12px; border: 1px solid #e1e9f2; border-radius: 999px; background: #fff; color: #5c6e86; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+  .eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+  h1 { margin: 24px 0 10px; color: #172541; font-size: clamp(30px, 4vw, 46px); line-height: 1.15; letter-spacing: -.04em; }
+  .subtitle { margin: 0 auto 32px; color: #687890; font-size: 15px; line-height: 1.55; }
+  .search { display: flex; align-items: center; gap: 10px; height: 60px; padding: 7px 7px 7px 20px; border: 1px solid #d6e0ea; border-radius: 14px; background: #fff; box-shadow: 0 9px 28px #26375212; }
+  .search svg { width: 20px; height: 20px; fill: none; stroke: #8a9ab0; stroke-width: 2; }
+  .search input { flex: 1; min-width: 0; border: 0; outline: 0; color: #21314b; font: 15px system-ui; }
+  .search input::placeholder { color: #99a6b8; }
+  .search button { height: 44px; padding: 0 22px; border: 0; border-radius: 9px; background: #f59e0b; color: #1d283c; font: 700 13px system-ui; cursor: pointer; }
+  .hint { margin-top: 16px; color: #8997aa; font-size: 12px; }
+  kbd { padding: 3px 6px; border: 1px solid #dce5ef; border-radius: 5px; background: white; color: #5b6d84; font: 11px system-ui; }
+  .credit { position: absolute; right: 20px; bottom: 20px; display: flex; align-items: center; gap: 10px; padding: 9px 13px; border-radius: 11px; background: #111827; box-shadow: 0 6px 22px #00000029; color: #f9fafb; font-size: 12px; font-weight: 600; }
+  .credit-mark { width: 9px; height: 9px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 0 3px #f59e0b29; }
+  .credit small { display: block; color: #a9b5c5; font-size: 10px; font-weight: 500; }
+  @media (max-width: 650px) { .frame { width: 100%; min-height: 100vh; margin: 0; border-radius: 0; } .model-label, .windows, .toolbar button:not(.go) { display: none; } .toolbar { gap: 8px; padding: 10px; } main { min-height: calc(100vh - 113px); } .search { flex-wrap: wrap; height: auto; padding: 12px; } .search button { width: 100%; } }
+</style>
+<div class="frame">
+  <div class="titlebar"><div class="brand"><span class="brand-mark"></span> Servo Rust Browser <span class="model-label">/ MODELO VISUAL</span></div><div class="windows"><span>—</span><span>□</span><span>×</span></div></div>
+  <div class="toolbar">
+    <button aria-label="Voltar" title="Voltar">‹</button><button aria-label="Avançar" title="Avançar">›</button><button aria-label="Recarregar" title="Recarregar">⟳</button>
+    <div class="address"><span>⌕</span><input aria-label="Endereço" value="https://www.google.com/" readonly></div>
+    <button class="go" type="button">Ir</button>
+  </div>
+  <main>
+    <div class="content">
+      <div class="eyebrow"><i></i> Experimento em Rust + Servo</div>
+      <h1>Seu espaço para explorar a web.</h1>
+      <p class="subtitle">Uma interface simples para navegar e pesquisar. Este é o conceito visual da próxima etapa do navegador.</p>
+      <form class="search" action="https://www.google.com/search" method="get">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 5 5"></path></svg>
+        <input name="q" type="search" placeholder="Pesquise no Google gratuitamente" aria-label="Pesquisar no Google" required>
+        <button type="submit">Pesquisar</button>
+      </form>
+      <p class="hint">Na versão Rust: <kbd>Ctrl</kbd> + <kbd>L</kbd> para URL &nbsp;·&nbsp; <kbd>Ctrl</kbd> + <kbd>K</kbd> para pesquisa</p>
+    </div>
+    <div class="credit"><span class="credit-mark"></span><span>Servo Rust Browser<small>Project by: Vinicius Fattobene</small></span></div>
+  </main>
+</div>
+</html>

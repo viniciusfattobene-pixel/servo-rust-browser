@@ -7,7 +7,7 @@ license = "MPL-2.0"
 description = "A small experimental desktop browser built with Rust and Servo"
 
 [dependencies]
-servo = "=0.9.0"
+servo = { version = "=0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "clipboard", "harfrust", "js_jit"] }
 embedder_traits = { package = "servo-embedder-traits", version = "=0.9.0" }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 url = "2.5"
