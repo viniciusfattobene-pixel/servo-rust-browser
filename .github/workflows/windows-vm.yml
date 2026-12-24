@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - README.md
       - .github/workflows/validate-artifact.yml
+      - .github/workflows/linux-benchmark.yml
+      - benchmark/run-linux.py
   workflow_dispatch:
 
 permissions:
