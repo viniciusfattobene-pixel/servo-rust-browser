@@ -9,6 +9,16 @@ on:
       - .github/workflows/linux-benchmark.yml
       - .github/workflows/publish-release.yml
       - benchmark/run-linux.py
+      - benchmark/startup-linux.py
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/windows-vm.yml
+      - src/**
+      - tests/navigation/**
+      - installer/**
+      - Cargo.toml
+      - Cargo.lock
   workflow_dispatch:
 
 permissions:
