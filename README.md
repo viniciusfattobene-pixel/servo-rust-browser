@@ -4,7 +4,7 @@ Navegador desktop experimental em Rust com o motor [Servo](https://servo.org/). 
 
 ## Instalar no Windows
 
-O fluxo [Windows VM validation](.github/workflows/windows-vm.yml) compila a versão otimizada, gera um instalador com Inno Setup e publica o instalador como artefato da execução no GitHub Actions. Baixe o artefato `windows-vm-results` da execução bem-sucedida mais recente. O instalador é experimental; ainda não há assinatura de código do próprio navegador.
+Baixe o [instalador Windows x64 da Release 0.1.0](https://github.com/viniciusfattobene-pixel/servo-rust-browser/releases/tag/v0.1.0). O executável otimizado foi gerado por [Windows VM validation](.github/workflows/windows-vm.yml); uma [segunda VM](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51592917541) instalou o pacote e confirmou criação de perfil, importação, backup, restauração e desinstalação. O instalador é experimental e ainda não há assinatura de código do próprio navegador.
 
 Para compilar localmente por conta própria, use Rust 1.88+ e as [dependências do Servo para Windows](https://book.servo.org/building/windows.html):
 
@@ -52,13 +52,15 @@ O HTML exportado contém os favoritos do perfil ativo. O JSON de backup contém 
 
 ## Benchmark
 
-O arquivo [benchmark/dom.html](benchmark/dom.html) mede, em uma página local, a criação, atualização, consulta de layout e remoção de 3.000 elementos. [benchmark/run-windows.ps1](benchmark/run-windows.ps1) executa três rodadas nos navegadores disponíveis na VM e grava `benchmark-results.csv` no artefato do GitHub Actions. Menos milissegundos é melhor. Esta é uma **microcomparação de DOM**; não representa tempo de abertura, uso de RAM, compatibilidade de sites ou pontuação Speedometer. Versões e medianas serão publicadas aqui somente após uma execução válida na VM.
+O arquivo [benchmark/dom.html](benchmark/dom.html) mede, em uma página local, a criação, atualização, consulta de layout e remoção de 3.000 elementos. Menos milissegundos é melhor. Esta é uma **microcomparação de DOM**; não representa tempo de abertura, uso de RAM, compatibilidade de sites ou pontuação Speedometer.
+
+A VM Windows mediu Chrome e Edge, mas o Servo não iniciou nela: faltou uma extensão OpenGL necessária ao contexto gráfico. O fluxo [Linux VM browser benchmark](.github/workflows/linux-benchmark.yml) usa OpenGL por software e executa a mesma página em Chrome, Edge, Firefox e Servo. Os resultados comparáveis serão publicados aqui após uma execução válida.
 
 ## Estado e limites
 
 Este protótipo tem uma janela e uma página por vez. A entrada de URL usa o título nativo da janela; [preview/index.html](preview/index.html) é um modelo visual da interface pretendida, separado da janela Rust. Algumas páginas não funcionam no Servo atual ou podem impedir/remover o selo. Ainda faltam abas, downloads, interface de permissões e uma barra de endereço desenhada no aplicativo. O projeto não adiciona telemetria, autoatualização nem requisições próprias para o selo.
 
-Os testes de navegação e dados locais ficam em [tests/navigation](tests/navigation). O fluxo da VM compila o executável, testa importação, backup, restauração e desinstalação, executa a microcomparação local e captura o modelo visual. Até a primeira execução bem-sucedida desse fluxo, o instalador e os resultados da VM devem ser considerados pendentes.
+Os testes de navegação e dados locais ficam em [tests/navigation](tests/navigation): nove testes passaram na VM. O instalador passou por testes de importação, backup, restauração e desinstalação em outra VM Windows. O [artefato dessa execução](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51592917541) inclui uma captura do modelo visual em `modelo-interface-vm.png`. Essa imagem mostra o modelo HTML, não a janela real do Servo.
 
 ## Base técnica
 
