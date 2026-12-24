@@ -3,6 +3,9 @@ name: Windows VM validation
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - README.md
+      - .github/workflows/validate-artifact.yml
   workflow_dispatch:
 
 permissions:
@@ -79,7 +82,7 @@ jobs:
           $env:SERVO_BROWSER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'restored-profile'
           & $browser --restore-data $backup
           $profiles = & $browser --list-profiles
-          if ($profiles -notmatch 'Teste VM.*1 favoritos') { throw 'Restauração incorreta' }
+          if (($profiles -join [Environment]::NewLine) -notmatch 'Teste VM.*1 favoritos') { throw 'Restauração incorreta' }
           $uninstall = Join-Path $destination 'unins000.exe'
           $removed = Start-Process -FilePath $uninstall -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
           if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath $browser)) { throw 'Desinstalação falhou' }
