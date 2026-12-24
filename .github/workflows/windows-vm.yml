@@ -1,0 +1,121 @@
+name: Windows VM validation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-package:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show VM and tool versions
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, TotalVisibleMemorySize
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name, Free
+
+      - name: Test browser data and navigation
+        shell: pwsh
+        run: cargo test --manifest-path tests/navigation/Cargo.toml --locked
+
+      - name: Build optimized browser
+        shell: pwsh
+        run: cargo build --release --locked -j 1
+
+      - name: Build Windows installer with signed Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $download = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          $compilerDir = Join-Path $env:RUNNER_TEMP 'inno-compiler'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $download
+          $signature = Get-AuthenticodeSignature -LiteralPath $download
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike '*Pyrsys B.V.*') {
+            throw 'Assinatura do Inno Setup inválida'
+          }
+          $install = Start-Process -FilePath $download -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$compilerDir") -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Instalação do compilador falhou: $($install.ExitCode)" }
+          $iscc = Join-Path $compilerDir 'ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) { throw 'ISCC.exe não encontrado' }
+          & $iscc "/DBuildDir=$env:CARGO_TARGET_DIR\release" 'installer\ServoRustBrowser.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Compilação do instalador falhou' }
+
+      - name: Test installed browser and local backup on VM
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem 'dist\ServoRustBrowser-Setup-*-x64.exe' | Select-Object -First 1).FullName
+          $destination = Join-Path $env:RUNNER_TEMP 'installed-browser'
+          $install = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$destination") -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Instalação do navegador falhou: $($install.ExitCode)" }
+          $browser = Join-Path $destination 'servo-rust-browser.exe'
+          if (-not (Test-Path -LiteralPath $browser)) { throw 'Executável instalado não encontrado' }
+          $env:SERVO_BROWSER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'profile-smoke'
+          & $browser --create-profile 'Teste VM'
+          if ($LASTEXITCODE -ne 0) { throw 'Criação de perfil falhou' }
+          $sample = Join-Path $env:RUNNER_TEMP 'bookmarks.html'
+          [IO.File]::WriteAllText($sample, '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF="https://servo.org/">Servo</A></DL>')
+          & $browser --import-bookmarks $sample
+          if ($LASTEXITCODE -ne 0) { throw 'Importação de favoritos falhou' }
+          $export = Join-Path $env:RUNNER_TEMP 'exported-bookmarks.html'
+          $backup = Join-Path $env:RUNNER_TEMP 'backup.json'
+          & $browser --export-bookmarks $export
+          & $browser --backup-data $backup
+          if (-not (Test-Path $export) -or -not (Test-Path $backup)) { throw 'Exportação ou backup ausente' }
+          $env:SERVO_BROWSER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'restored-profile'
+          & $browser --restore-data $backup
+          $profiles = & $browser --list-profiles
+          if ($profiles -notmatch 'Teste VM.*1 favoritos') { throw 'Restauração incorreta' }
+          $uninstall = Join-Path $destination 'unins000.exe'
+          $removed = Start-Process -FilePath $uninstall -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+          if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath $browser)) { throw 'Desinstalação falhou' }
+
+      - name: Benchmark local DOM on the VM
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $server = Start-Process python -ArgumentList @('-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', $pwd.Path) -WindowStyle Hidden -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            & .\benchmark\run-windows.ps1 -Url 'http://127.0.0.1:8765/benchmark/dom.html' -Runs 3 -WorkDir (Join-Path $env:RUNNER_TEMP 'benchmark-work') -OutputPath 'dist\benchmark-results.csv' -ServoExe (Join-Path $env:CARGO_TARGET_DIR 'release\servo-rust-browser.exe')
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Capture visual model on the VM
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+          if (-not (Test-Path $edge)) { throw 'Microsoft Edge ausente na VM' }
+          $image = Join-Path $pwd.Path 'dist\modelo-interface-vm.png'
+          $url = 'file:///' + (Join-Path $pwd.Path 'preview\index.html').Replace('\', '/')
+          $profile = Join-Path $env:RUNNER_TEMP 'preview-profile'
+          $capture = Start-Process $edge -ArgumentList @('--headless=new', '--disable-background-networking', '--disable-sync', '--no-first-run', '--window-size=1280,800', "--user-data-dir=$profile", "--screenshot=$image", $url) -WindowStyle Hidden -Wait -PassThru
+          if ($capture.ExitCode -ne 0 -or -not (Test-Path $image) -or (Get-Item $image).Length -lt 10000) { throw 'Captura visual falhou' }
+
+      - name: Publish VM artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-vm-results
+          path: |
+            dist/ServoRustBrowser-Setup-*-x64.exe
+            dist/benchmark-results.csv
+            dist/modelo-interface-vm.png
+          if-no-files-found: warn
+          retention-days: 30

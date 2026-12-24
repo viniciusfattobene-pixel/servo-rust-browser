@@ -1,46 +1,65 @@
 # Servo Rust Browser
 
-Um navegador desktop experimental em Rust usando o motor [Servo](https://servo.org/). O código desta primeira versão implementa abertura de páginas HTTP/HTTPS, links, rolagem, entrada em páginas, histórico e pesquisa no Google. A interface atual usa o título nativo da janela para digitar endereços e injeta um selo visual no canto inferior direito com o crédito **Project by: Vinicius Fattobene**. A compilação completa da janela ainda não foi concluída neste ambiente; veja a verificação abaixo.
+Navegador desktop experimental em Rust com o motor [Servo](https://servo.org/). Abre páginas HTTP/HTTPS, segue links, permite voltar e avançar e pesquisa na página pública do Google sem chave de API. Um selo no canto da página mostra **Project by: Vinicius Fattobene**. O código é aberto sob MPL 2.0.
 
-## Executar
+## Instalar no Windows
 
-Requer Rust 1.88+ e as [dependências de compilação do Servo](https://book.servo.org/building/windows.html) no Windows. A primeira compilação baixa e compila muitas bibliotecas; reserve tempo e espaço em disco. O projeto usa `servo = 0.9.0` do crates.io.
+O fluxo [Windows VM validation](.github/workflows/windows-vm.yml) compila a versão otimizada, gera um instalador com Inno Setup e publica o instalador como artefato da execução no GitHub Actions. Baixe o artefato `windows-vm-results` da execução bem-sucedida mais recente. O instalador é experimental; ainda não há assinatura de código do próprio navegador.
+
+Para compilar localmente por conta própria, use Rust 1.88+ e as [dependências do Servo para Windows](https://book.servo.org/building/windows.html):
 
 ```powershell
 cargo run --release -- https://servo.org/
 ```
 
-Sem argumento, abre `https://www.google.com/`. URLs sem esquema recebem `https://`. Uma frase digitada no campo de endereço vira uma pesquisa no Google.
+Sem argumento, o navegador abre `https://www.google.com/`. Digitar uma frase na entrada de endereço faz uma pesquisa no Google. Esta integração só abre o site público: não lê a conta Google nem usa a API de busca.
 
 ## Controles
 
 | Atalho | Ação |
 | --- | --- |
 | `Ctrl+L` | Digitar URL ou pesquisa no título da janela; `Enter` abre, `Esc` cancela |
-| `Ctrl+K` | Pesquisar no Google, mesmo que o texto pareça um domínio |
+| `Ctrl+K` | Pesquisar no Google |
 | `Ctrl+R` | Recarregar |
 | `Alt+←` / `Alt+→` | Voltar / avançar |
-| Mouse | Clicar em links e rolar |
+| `Ctrl+D` | Salvar a página atual nos favoritos |
+| `Ctrl+Alt+D` | Remover a página atual dos favoritos |
+| `Ctrl+B` | Mostrar favoritos do perfil atual |
+| `Ctrl+Shift+N` | Criar perfil local |
+| `Ctrl+Shift+P` | Alternar para o próximo perfil |
+| `Ctrl+Shift+U` | Mostrar perfis locais |
 
-## Estado do projeto
+Cada perfil guarda seus favoritos e dados dos sites em uma pasta separada. O app salva perfis e favoritos em `%LOCALAPPDATA%\ServoRustBrowser\browser-data.json` no Windows. Para testar com outra pasta, defina `SERVO_BROWSER_DATA_DIR` antes de abrir o app.
 
-Este é um protótipo de uma janela e uma página por vez. Ainda faltam abas, downloads, gerenciamento de permissões e uma barra de endereço desenhada na janela. O selo é adicionado às páginas pelo Servo, sem fazer requisições próprias; algumas páginas podem impedir sua exibição ou removê-lo. O campo de endereço usa a janela nativa para que a página visitada não tenha acesso ao texto digitado nele. Alguns sites podem falhar por limitações atuais do Servo. Não há telemetria adicionada por este projeto. A dependência do Servo seleciona apenas os recursos necessários para esta fase, sem devtools nem multiprocessamento.
+## Trazer favoritos do Chrome ou de outro navegador
 
-O arquivo [preview/index.html](preview/index.html) mostra um **modelo visual** da barra de navegação e da página inicial pretendidas. Ele é independente do aplicativo Rust e não deve ser interpretado como captura da janela Servo já funcionando.
+Exporte os favoritos do navegador de origem para um arquivo **HTML**. Depois execute o comando abaixo na pasta do programa; a importação acrescenta URLs válidas HTTP/HTTPS ao perfil ativo e ignora duplicatas.
 
-A pesquisa abre a página pública `https://www.google.com/search?q=...`. Não usa API, chave ou coleta automática de resultados. O Google pode exibir consentimento ou verificações, e o Servo ainda pode ter falhas de compatibilidade com a página.
+```powershell
+.\servo-rust-browser.exe --import-bookmarks "C:\caminho\favoritos.html"
+```
 
-## Verificação desta versão
+Comandos de backup e transferência **local**:
 
-- `cargo test --manifest-path tests/navigation/Cargo.toml --offline --locked`: **5 testes passaram** (codificação da pesquisa, URL explícita, domínio sem esquema, busca forçada e rejeição de `file://`). Esse alvo reutiliza o arquivo real `src/navigation.rs` sem compilar todo o motor Servo.
-- `node --check src/badge.js`: sintaxe válida.
-- `rustfmt --check` nos arquivos Rust: formato verificado.
-- `cargo metadata --offline --locked --no-deps` validou o manifesto e o lockfile.
-- Uma requisição de teste a `https://www.google.com/search?q=rust+servo` respondeu HTTP 200 sem chave de API. Isso não valida a compatibilidade da página com Servo.
-- A primeira tentativa de `cargo check` completo foi interrompida após forte paginação de memória no Windows. A segunda tentativa, com um único compilador e menos recursos do Servo, foi interrompida antes da compilação porque a RAM livre caiu novamente para cerca de 0,6 GB. **Ainda não há executável validado nem medição de RAM ou velocidade da janela.**
+```powershell
+.\servo-rust-browser.exe --export-bookmarks "C:\caminho\favoritos-exportados.html"
+.\servo-rust-browser.exe --backup-data "C:\caminho\backup.json"
+.\servo-rust-browser.exe --restore-data "C:\caminho\backup.json"
+.\servo-rust-browser.exe --list-profiles
+```
 
-Uma comparação futura com outros navegadores deve usar as mesmas páginas, o mesmo tempo de espera e métricas do processo inteiro.
+O HTML exportado contém os favoritos do perfil ativo. O JSON de backup contém todos os perfis e favoritos, mas não inclui cookies, senhas nem histórico. Guarde o backup em local seguro porque os URLs podem revelar interesses pessoais. Não há login Google nem sincronização online nesta versão.
 
-## Base técnica e licença
+## Benchmark
 
-A criação da janela, do contexto de renderização e do loop de eventos foi adaptada do exemplo [`winit_minimal.rs`](https://github.com/servo/servo/blob/v0.9.0/components/servo/examples/winit_minimal.rs) do Servo. Código sob a [Mozilla Public License 2.0](LICENSE).
+O arquivo [benchmark/dom.html](benchmark/dom.html) mede, em uma página local, a criação, atualização, consulta de layout e remoção de 3.000 elementos. [benchmark/run-windows.ps1](benchmark/run-windows.ps1) executa três rodadas nos navegadores disponíveis na VM e grava `benchmark-results.csv` no artefato do GitHub Actions. Menos milissegundos é melhor. Esta é uma **microcomparação de DOM**; não representa tempo de abertura, uso de RAM, compatibilidade de sites ou pontuação Speedometer. Versões e medianas serão publicadas aqui somente após uma execução válida na VM.
+
+## Estado e limites
+
+Este protótipo tem uma janela e uma página por vez. A entrada de URL usa o título nativo da janela; [preview/index.html](preview/index.html) é um modelo visual da interface pretendida, separado da janela Rust. Algumas páginas não funcionam no Servo atual ou podem impedir/remover o selo. Ainda faltam abas, downloads, interface de permissões e uma barra de endereço desenhada no aplicativo. O projeto não adiciona telemetria, autoatualização nem requisições próprias para o selo.
+
+Os testes de navegação e dados locais ficam em [tests/navigation](tests/navigation). O fluxo da VM compila o executável, testa importação, backup, restauração e desinstalação, executa a microcomparação local e captura o modelo visual. Até a primeira execução bem-sucedida desse fluxo, o instalador e os resultados da VM devem ser considerados pendentes.
+
+## Base técnica
+
+A janela, o contexto de renderização e o loop de eventos foram adaptados do exemplo [`winit_minimal.rs`](https://github.com/servo/servo/blob/v0.9.0/components/servo/examples/winit_minimal.rs) do Servo. Consulte a [licença MPL 2.0](LICENSE).

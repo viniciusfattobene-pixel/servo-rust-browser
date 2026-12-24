@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<title>BENCH_PENDING</title>
+<style>
+  body { margin: 20px; font: 16px system-ui; }
+  .row { padding: 2px 6px; border-bottom: 1px solid #ddd; }
+  .active { background: #e7f2ff; }
+</style>
+<h1>Servo Rust Browser: benchmark DOM local</h1>
+<p>Criação, atualização, consulta de layout e remoção de 3.000 elementos. Menor tempo é melhor.</p>
+<output id="result">Executando...</output>
+<div id="stage"></div>
+<script>
+  // The page uses no external assets, telemetry, APIs, or network requests.
+  try {
+    const root = document.getElementById("stage");
+    const count = 3000;
+    const start = performance.now();
+    const fragment = document.createDocumentFragment();
+    for (let i = 0; i < count; i++) {
+      const row = document.createElement("div");
+      row.className = "row";
+      row.textContent = "Item " + i;
+      fragment.appendChild(row);
+    }
+    root.appendChild(fragment);
+    for (let i = 0; i < count; i++) {
+      const row = root.children[i];
+      row.classList.toggle("active", i % 2 === 0);
+      row.textContent = "Atualizado " + i;
+      if (i % 50 === 0) void row.offsetHeight;
+    }
+    const matched = root.querySelectorAll(".active").length;
+    if (matched !== count / 2) throw new Error("Contagem DOM incorreta: " + matched);
+    root.replaceChildren();
+    const elapsed = performance.now() - start;
+    const result = elapsed.toFixed(3);
+    document.getElementById("result").textContent = result + " ms";
+    document.title = "BENCH_RESULT:" + result;
+  } catch (error) {
+    document.getElementById("result").textContent = String(error);
+    document.title = "BENCH_ERROR:" + String(error);
+  }
+</script>
+</html>

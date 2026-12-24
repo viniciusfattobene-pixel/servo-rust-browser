@@ -4,6 +4,10 @@
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::Command;
 use std::rc::Rc;
 
 use embedder_traits::user_contents::UserScript;
@@ -14,6 +18,7 @@ use servo::{
     NamedKey as ServoNamedKey, RenderingContext, Servo, ServoBuilder, UserContentManager, WebView,
     WebViewBuilder, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
+use servo_config::opts::Opts;
 use url::Url;
 use webrender_api::units::DevicePoint;
 use winit::application::ApplicationHandler;
@@ -23,7 +28,9 @@ use winit::keyboard::{Key as WinitKey, KeyLocation, ModifiersState, PhysicalKey}
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Window, WindowId};
 
+mod browser_data;
 mod navigation;
+use browser_data::BrowserData;
 use navigation::{google_search_url, resolve_input};
 
 const HOME: &str = "https://www.google.com/";
@@ -34,11 +41,94 @@ fn main() -> Result<(), Box<dyn Error>> {
         .install_default()
         .expect("falha ao configurar TLS");
 
-    let initial_url = resolve_input(&std::env::args().nth(1).unwrap_or_else(|| HOME.to_owned()))?;
+    let data_path = BrowserData::data_path()?;
+    let mut data = BrowserData::load(&data_path)?;
+    let mut args = std::env::args().skip(1);
+    let initial_input = match args.next().as_deref() {
+        Some("--list-profiles") => {
+            for profile in data.profiles() {
+                println!(
+                    "{}\t{}\t{} favoritos",
+                    profile.id,
+                    profile.name,
+                    profile.bookmarks.len()
+                );
+            }
+            return Ok(());
+        }
+        Some("--create-profile") => {
+            let name = args.next().ok_or("informe o nome do perfil")?;
+            let id = data.create_profile(&name)?;
+            data.save(&data_path)?;
+            println!("Perfil criado: {id}");
+            return Ok(());
+        }
+        Some("--profile") => {
+            let id = args.next().ok_or("informe o ID do perfil")?;
+            data.switch_profile(&id)?;
+            data.save(&data_path)?;
+            args.next().unwrap_or_else(|| HOME.to_owned())
+        }
+        Some("--import-bookmarks") => {
+            let path = PathBuf::from(args.next().ok_or("informe o arquivo HTML")?);
+            if fs::metadata(&path)?.len() > 100_000_000 {
+                return Err("arquivo HTML maior que 100 MB".into());
+            }
+            let count = data.import_html(&fs::read_to_string(path)?);
+            data.save(&data_path)?;
+            println!(
+                "{count} favoritos importados para {}",
+                data.active_profile().name
+            );
+            return Ok(());
+        }
+        Some("--export-bookmarks") => {
+            let path = PathBuf::from(args.next().ok_or("informe o arquivo HTML de destino")?);
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)?;
+            file.write_all(data.export_html().as_bytes())?;
+            println!("Favoritos exportados para {}", path.display());
+            return Ok(());
+        }
+        Some("--backup-data") => {
+            let path = PathBuf::from(args.next().ok_or("informe o arquivo JSON de destino")?);
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)?;
+            file.write_all(&serde_json::to_vec_pretty(&data)?)?;
+            println!("Backup local salvo em {}", path.display());
+            return Ok(());
+        }
+        Some("--restore-data") => {
+            let path = PathBuf::from(args.next().ok_or("informe o arquivo JSON de backup")?);
+            if !path.is_file() {
+                return Err("arquivo de backup não encontrado".into());
+            }
+            data = BrowserData::load(&path)?;
+            data.save(&data_path)?;
+            println!("Perfis e favoritos restaurados");
+            return Ok(());
+        }
+        Some(value) => value.to_owned(),
+        None => HOME.to_owned(),
+    };
+    let profile_dir = data_path
+        .parent()
+        .ok_or("diretório de dados inválido")?
+        .join("profiles")
+        .join(&data.active_profile().id);
+    fs::create_dir_all(&profile_dir)?;
+    let initial_url = resolve_input(&initial_input)?;
     let event_loop = EventLoop::with_user_event().build()?;
     let mut app = App::Initial {
         waker: Waker(event_loop.create_proxy()),
         initial_url,
+        data,
+        data_path,
+        profile_dir,
     };
     event_loop.run_app(&mut app)?;
     Ok(())
@@ -55,21 +145,30 @@ struct Browser {
     current_url: RefCell<String>,
     page_title: RefCell<Option<String>>,
     animating: Cell<bool>,
+    data: RefCell<BrowserData>,
+    data_path: PathBuf,
 }
 
 struct AddressInput {
     text: String,
     selected: bool,
-    search_only: bool,
+    mode: InputMode,
+}
+
+#[derive(Clone, Copy)]
+enum InputMode {
+    Address,
+    GoogleSearch,
+    NewProfile,
 }
 
 impl Browser {
     fn update_title(&self) {
         let title = if let Some(address) = self.address_input.borrow().as_ref() {
-            let label = if address.search_only {
-                "Pesquisar no Google"
-            } else {
-                "URL ou pesquisa"
+            let label = match address.mode {
+                InputMode::Address => "URL ou pesquisa",
+                InputMode::GoogleSearch => "Pesquisar no Google",
+                InputMode::NewProfile => "Nome do novo perfil",
             };
             let selected = if address.selected {
                 " [selecionado]"
@@ -77,7 +176,7 @@ impl Browser {
                 ""
             };
             format!(
-                "{label}: {}{selected}  [Enter para abrir; Esc para cancelar]",
+                "{label}: {}{selected}  [Enter para confirmar; Esc para cancelar]",
                 address.text
             )
         } else {
@@ -85,7 +184,37 @@ impl Browser {
             let page = page.as_deref().unwrap_or("Servo Rust Browser");
             format!("{page} — {}", self.current_url.borrow())
         };
-        self.window.set_title(&format!("{CREDIT} | {title}"));
+        let profile = self.data.borrow().active_profile().name.clone();
+        self.window
+            .set_title(&format!("{CREDIT} | {profile} | {title}"));
+    }
+
+    fn notice(&self, message: &str) {
+        self.window.set_title(&format!("{CREDIT} | {message}"));
+    }
+
+    fn open_internal_page(&self, html: String) {
+        // Em URLs data:, '+' é literal; somente formulários o interpretam como espaço.
+        let encoded: String = url::form_urlencoded::byte_serialize(html.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
+        match Url::parse(&format!("data:text/html;charset=utf-8,{encoded}")) {
+            Ok(url) => {
+                if let Some(webview) = self.webview.borrow().as_ref() {
+                    webview.load(url);
+                }
+            }
+            Err(error) => self.notice(&format!("Falha ao abrir página interna: {error}")),
+        }
+    }
+
+    fn restart_with_profile(&self, id: &str, event_loop: &ActiveEventLoop) {
+        match std::env::current_exe()
+            .and_then(|exe| Command::new(exe).arg("--profile").arg(id).spawn())
+        {
+            Ok(_) => event_loop.exit(),
+            Err(error) => self.notice(&format!("Falha ao trocar de perfil: {error}")),
+        }
     }
 
     fn current_point(&self) -> servo::WebViewPoint {
@@ -93,7 +222,7 @@ impl Browser {
         DevicePoint::new(x, y).into()
     }
 
-    fn handle_key(&self, event: KeyEvent) {
+    fn handle_key(&self, event: KeyEvent, event_loop: &ActiveEventLoop) {
         let down = event.state == ElementState::Pressed;
         let mods = self.modifiers.get();
 
@@ -106,15 +235,30 @@ impl Browser {
                     *self.address_input.borrow_mut() = None;
                 }
                 WinitKey::Named(winit::keyboard::NamedKey::Enter) => {
-                    let (value, search_only) = {
+                    let (value, mode) = {
                         let input = self.address_input.borrow();
                         let input = input.as_ref().expect("entrada ativa");
-                        (input.text.clone(), input.search_only)
+                        (input.text.clone(), input.mode)
                     };
-                    let target = if search_only {
-                        google_search_url(&value)
-                    } else {
-                        resolve_input(&value)
+                    if matches!(mode, InputMode::NewProfile) {
+                        let result = self.data.borrow_mut().create_profile(&value);
+                        match result {
+                            Ok(id) => {
+                                if let Err(error) = self.data.borrow().save(&self.data_path) {
+                                    self.notice(&format!("Falha ao salvar perfil: {error}"));
+                                    return;
+                                }
+                                *self.address_input.borrow_mut() = None;
+                                self.restart_with_profile(&id, event_loop);
+                            }
+                            Err(error) => self.notice(&format!("Nome inválido: {error}")),
+                        }
+                        return;
+                    }
+                    let target = match mode {
+                        InputMode::Address => resolve_input(&value),
+                        InputMode::GoogleSearch => google_search_url(&value),
+                        InputMode::NewProfile => unreachable!(),
                     };
                     match target {
                         Ok(url) => {
@@ -158,11 +302,41 @@ impl Browser {
 
         if down && mods.control_key() {
             if let WinitKey::Character(text) = &event.logical_key {
+                if mods.shift_key() && text.eq_ignore_ascii_case("n") {
+                    *self.address_input.borrow_mut() = Some(AddressInput {
+                        text: String::new(),
+                        selected: false,
+                        mode: InputMode::NewProfile,
+                    });
+                    self.update_title();
+                    return;
+                }
+                if mods.shift_key() && text.eq_ignore_ascii_case("u") {
+                    self.open_internal_page(self.data.borrow().profiles_page());
+                    return;
+                }
+                if mods.shift_key() && text.eq_ignore_ascii_case("p") {
+                    let next_id = {
+                        let data = self.data.borrow();
+                        let profiles = data.profiles();
+                        let active = profiles
+                            .iter()
+                            .position(|p| p.id == data.active_profile().id)
+                            .unwrap_or(0);
+                        profiles[(active + 1) % profiles.len()].id.clone()
+                    };
+                    self.restart_with_profile(&next_id, event_loop);
+                    return;
+                }
                 if text.eq_ignore_ascii_case("l") {
                     *self.address_input.borrow_mut() = Some(AddressInput {
-                        text: self.current_url.borrow().clone(),
+                        text: if self.current_url.borrow().starts_with("http") {
+                            self.current_url.borrow().clone()
+                        } else {
+                            String::new()
+                        },
                         selected: true,
-                        search_only: false,
+                        mode: InputMode::Address,
                     });
                     self.update_title();
                     return;
@@ -171,7 +345,7 @@ impl Browser {
                     *self.address_input.borrow_mut() = Some(AddressInput {
                         text: String::new(),
                         selected: false,
-                        search_only: true,
+                        mode: InputMode::GoogleSearch,
                     });
                     self.update_title();
                     return;
@@ -179,6 +353,45 @@ impl Browser {
                 if text.eq_ignore_ascii_case("r") {
                     if let Some(webview) = self.webview.borrow().as_ref() {
                         webview.reload();
+                    }
+                    return;
+                }
+                if text.eq_ignore_ascii_case("b") {
+                    self.open_internal_page(self.data.borrow().bookmarks_page());
+                    return;
+                }
+                if !mods.alt_key() && text.eq_ignore_ascii_case("d") {
+                    let url = self.current_url.borrow().clone();
+                    let title = self.page_title.borrow().clone().unwrap_or_default();
+                    let result = self.data.borrow_mut().add_bookmark(&url, &title);
+                    match result {
+                        Ok(added) => {
+                            if let Err(error) = self.data.borrow().save(&self.data_path) {
+                                self.notice(&format!("Falha ao salvar favorito: {error}"));
+                            } else if added {
+                                self.notice("Favorito salvo");
+                            } else {
+                                self.notice("Esta página já está nos favoritos");
+                            }
+                        }
+                        Err(error) => self.notice(&format!("Favorito não salvo: {error}")),
+                    }
+                    return;
+                }
+            }
+        }
+        if down && mods.control_key() && mods.alt_key() {
+            if let WinitKey::Character(text) = &event.logical_key {
+                if text.eq_ignore_ascii_case("d") {
+                    let url = self.current_url.borrow().clone();
+                    if self.data.borrow_mut().remove_bookmark(&url) {
+                        if let Err(error) = self.data.borrow().save(&self.data_path) {
+                            self.notice(&format!("Falha ao atualizar favoritos: {error}"));
+                        } else {
+                            self.notice("Favorito removido");
+                        }
+                    } else {
+                        self.notice("Esta página não está nos favoritos");
                     }
                     return;
                 }
@@ -258,11 +471,20 @@ impl servo::WebViewDelegate for Browser {
     }
 
     fn notify_url_changed(&self, _: WebView, url: Url) {
-        *self.current_url.borrow_mut() = url.to_string();
+        *self.current_url.borrow_mut() = if url.scheme() == "data" {
+            "Página interna".to_owned()
+        } else {
+            url.to_string()
+        };
         self.update_title();
     }
 
     fn notify_page_title_changed(&self, _: WebView, title: Option<String>) {
+        if let Some(value) = title.as_deref() {
+            if value.starts_with("BENCH_RESULT:") || value.starts_with("BENCH_ERROR:") {
+                println!("{value}");
+            }
+        }
         *self.page_title.borrow_mut() = title;
         self.update_title();
     }
@@ -276,15 +498,30 @@ impl servo::WebViewDelegate for Browser {
 }
 
 enum App {
-    Initial { waker: Waker, initial_url: Url },
+    Initial {
+        waker: Waker,
+        initial_url: Url,
+        data: BrowserData,
+        data_path: PathBuf,
+        profile_dir: PathBuf,
+    },
     Running(Rc<Browser>),
 }
 
 impl ApplicationHandler<WakerEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let App::Initial { waker, initial_url } = self else {
+        let App::Initial {
+            waker,
+            initial_url,
+            data,
+            data_path,
+            profile_dir,
+        } = self
+        else {
             return;
         };
+        let mut opts = Opts::default();
+        opts.config_dir = Some(profile_dir.clone());
         let display_handle = event_loop.display_handle().expect("display indisponível");
         let window = event_loop
             .create_window(Window::default_attributes().with_title(CREDIT))
@@ -298,6 +535,7 @@ impl ApplicationHandler<WakerEvent> for App {
             .make_current()
             .expect("falha ao ativar contexto");
         let servo = ServoBuilder::default()
+            .opts(opts)
             .event_loop_waker(Box::new(waker.clone()))
             .build();
         servo.setup_logging();
@@ -313,6 +551,8 @@ impl ApplicationHandler<WakerEvent> for App {
             current_url: RefCell::new(initial_url.to_string()),
             page_title: RefCell::new(None),
             animating: Cell::new(false),
+            data: RefCell::new(std::mem::take(data)),
+            data_path: data_path.clone(),
         });
         let content_manager = Rc::new(UserContentManager::new(&browser.servo));
         content_manager.add_script(Rc::new(UserScript::new(
@@ -413,7 +653,7 @@ impl ApplicationHandler<WakerEvent> for App {
                 browser.modifiers.set(modifiers.state());
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                browser.handle_key(event);
+                browser.handle_key(event, event_loop);
                 browser.servo.spin_event_loop();
             }
             _ => {}

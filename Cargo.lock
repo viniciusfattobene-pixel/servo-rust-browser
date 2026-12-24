@@ -6452,7 +6452,10 @@ version = "0.1.0"
 dependencies = [
  "euclid",
  "rustls",
+ "serde",
+ "serde_json",
  "servo",
+ "servo-config",
  "servo-embedder-traits",
  "url",
  "webrender_api",
