@@ -1,6 +1,6 @@
 // This badge contains no page data, analytics, or external requests.
 (() => {
-  if (window.top !== window) return;
+  if (window.top !== window || !/^https?:$/.test(location.protocol)) return;
 
   const mount = () => {
     if (document.getElementById("servo-rust-browser-credit")) return;

@@ -1,7 +1,7 @@
 ; Servo Rust Browser Windows installer (Inno Setup 7)
 ; Build the Rust executable first. No network download or updater runs at install time.
 #define AppName "Servo Rust Browser"
-#define AppVersion "0.1.0"
+#define AppVersion "0.1.1"
 #define AppExe "servo-rust-browser.exe"
 #ifndef BuildDir
   #define BuildDir "..\target\release"

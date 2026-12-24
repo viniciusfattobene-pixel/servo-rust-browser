@@ -5,7 +5,20 @@ on:
     branches: [main]
     paths:
       - .github/workflows/linux-benchmark.yml
-      - benchmark/run-linux.py
+      - benchmark/**
+      - src/**
+      - tests/navigation/**
+      - Cargo.toml
+      - Cargo.lock
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/linux-benchmark.yml
+      - benchmark/**
+      - src/**
+      - tests/navigation/**
+      - Cargo.toml
+      - Cargo.lock
   workflow_dispatch:
 
 permissions:
@@ -39,7 +52,7 @@ jobs:
             libudev-dev libunwind-dev libvulkan1 libx11-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-x11-0 \
             libxkbcommon-dev libxmu-dev libxmu6 llvm-dev m4 pkg-config \
-            xorg-dev xvfb mesa-utils python3-venv
+            xorg-dev xvfb mesa-utils python3-venv xdotool
 
       - name: Verify software OpenGL under the virtual display
         run: |
@@ -58,6 +71,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/selenium-venv"
           "$RUNNER_TEMP/selenium-venv/bin/pip" install --no-input selenium==4.35.0 mss==10.0.0
 
+      - name: Measure and capture the actual start page
+        run: |
+          xvfb-run -a -s '-screen 0 1280x800x24 +extension GLX' \
+            env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            "$RUNNER_TEMP/selenium-venv/bin/python" benchmark/startup-linux.py
+
       - name: Compare Chrome, Edge, Firefox, and Servo on one local page
         run: |
           xvfb-run -a -s '-screen 0 1280x800x24 +extension GLX' \
@@ -71,6 +90,8 @@ jobs:
           name: linux-vm-benchmark
           path: |
             benchmark-results-linux.csv
+            startup-results-linux.csv
+            servo-home-linux-vm.png
             servo-browser-linux-vm.png
             xvfb-glxinfo.txt
           if-no-files-found: warn

@@ -162,7 +162,7 @@ def main():
         for name, binary, run in browsers:
             if not binary:
                 continue
-            browser_version = "0.1.0" if name == "Servo Rust Browser" else version(binary)
+            browser_version = "0.1.1" if name == "Servo Rust Browser" else version(binary)
             for number in range(1, 4):
                 ms, status, detail = run(binary, url)
                 results.append({
