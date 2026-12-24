@@ -4,7 +4,7 @@ Navegador desktop experimental em Rust com o motor [Servo](https://servo.org/). 
 
 ## Instalar no Windows
 
-Para testar a nova página inicial, baixe o [artefato temporário da VM Windows 0.1.1](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51609611205/artifacts/17779713700), extraia o ZIP e execute `ServoRustBrowser-Setup-0.1.1-x64.exe`. A [Release pública 0.1.0](https://github.com/viniciusfattobene-pixel/servo-rust-browser/releases/tag/v0.1.0) contém a versão anterior. A VM compilou o executável otimizado e confirmou instalação, perfis, favoritos, backup, restauração e desinstalação. O instalador é experimental e o navegador ainda não tem assinatura de código própria.
+Para testar a nova página inicial, baixe o [artefato temporário da VM Windows 0.1.1](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51628430146/artifacts/17786754442), extraia o ZIP e execute `ServoRustBrowser-Setup-0.1.1-x64.exe`. A [Release pública 0.1.0](https://github.com/viniciusfattobene-pixel/servo-rust-browser/releases/tag/v0.1.0) é anterior às correções de segurança de backups. A VM compilou o executável otimizado e confirmou instalação, perfis, favoritos, backup, restauração e desinstalação. O instalador é experimental e o navegador ainda não tem assinatura de código própria.
 
 Para compilar localmente por conta própria, use Rust 1.88+ e as [dependências do Servo para Windows](https://book.servo.org/building/windows.html):
 
@@ -51,36 +51,40 @@ Comandos de backup e transferência **local**:
 
 O HTML exportado contém os favoritos do perfil ativo. O JSON de backup contém todos os perfis e favoritos, mas não inclui cookies, senhas nem histórico. Guarde o backup em local seguro porque os URLs podem revelar interesses pessoais. Não há login Google nem sincronização online nesta versão.
 
+## Segurança dos dados locais
+
+Ao restaurar um JSON, o navegador agora exige IDs de perfil canônicos e únicos e URLs de favoritos HTTP/HTTPS válidas. O arquivo indicado em `--restore-data` é lido exatamente; um `.bak` ao lado não substitui silenciosamente o arquivo escolhido. Títulos recebidos de páginas e backups têm caracteres de controle e de direção removidos. Use o instalador corrigido acima ao importar backups de terceiros; a Release 0.1.0 não contém essas correções.
+
 ## Desempenho medido em VM
 
-A página inicial é HTML/CSS local, sem recursos remotos. Na [execução Linux Ubuntu 24.04](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51609611379), com Xvfb e OpenGL Mesa llvmpipe, três lançamentos com perfis novos na mesma VM deram:
+A página inicial é HTML/CSS local, sem recursos remotos. Na [execução Linux Ubuntu 24.04](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51628430089), com Xvfb e OpenGL Mesa llvmpipe, três lançamentos com perfis novos na mesma VM deram:
 
 | Medida do Servo Rust Browser 0.1.1 | 1ª | 2ª | 3ª | Mediana |
 | --- | ---: | ---: | ---: | ---: |
-| Título da página pronto | 216,3 ms | 112,9 ms | 116,5 ms | 116,5 ms |
-| Primeiro quadro com conteúdo na tela | 2.089,6 ms | 387,9 ms | 394,5 ms | 394,5 ms |
-| RSS do processo após a página aparecer | 267,4 MiB | 260,5 MiB | 262,7 MiB | 262,7 MiB |
+| Título da página pronto | 209,6 ms | 115,4 ms | 116,4 ms | 116,4 ms |
+| Primeiro quadro com conteúdo na tela | 1.555,5 ms | 392,1 ms | 387,4 ms | 392,1 ms |
+| RSS do processo após a página aparecer | 267,7 MiB | 261,1 MiB | 263,4 MiB | 263,4 MiB |
 
-A primeira abertura foi mais lenta que as seguintes na mesma VM. O RSS mede apenas o processo do navegador naquele instante; não é uma comparação de RAM com outros navegadores. A captura real da página inicial está no [artefato Linux](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51609611379/artifacts/17778703815), no arquivo `servo-home-linux-vm.png`.
+A primeira abertura foi mais lenta que as seguintes na mesma VM. O RSS mede apenas o processo do navegador naquele instante; não é uma comparação de RAM com outros navegadores. A captura real da página inicial está no [artefato Linux](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51628430089/artifacts/17786058098), no arquivo `servo-home-linux-vm.png`.
 
 O [benchmark/dom.html](benchmark/dom.html) mede criação, atualização, consulta de layout e remoção de 3.000 elementos em uma página local. Menos milissegundos é melhor. Na mesma execução Linux, a mediana de três rodadas foi:
 
 | Navegador | Tempo mediano |
 | --- | ---: |
-| Chrome | 127,4 ms |
-| Firefox | 112,0 ms |
-| Servo Rust Browser 0.1.1 | 278,9 ms |
+| Chrome | 84,3 ms |
+| Firefox | 85,0 ms |
+| Servo Rust Browser 0.1.1 | 243,2 ms |
 | Edge | sem resultado: falha no sandbox do Edge da VM |
 
-Nesse teste, o Servo foi cerca de 2,2 vezes mais lento que o Chrome. É uma **microcomparação de DOM**; não representa velocidade geral, compatibilidade de sites ou pontuação Speedometer. Os valores da [execução antiga 0.1.0](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51593848231) vieram de outra VM e não demonstram ganho ou perda por causa desta mudança. O artefato Linux contém os CSVs e capturas da página inicial e da página do benchmark.
+Nesse teste, o Servo foi cerca de 2,9 vezes mais lento que o Chrome. É uma **microcomparação de DOM**; não representa velocidade geral, compatibilidade de sites ou pontuação Speedometer. Os valores da [execução antiga 0.1.0](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51593848231) vieram de outra VM e não demonstram ganho ou perda por causa desta mudança. O artefato Linux contém os CSVs e capturas da página inicial e da página do benchmark.
 
-Na VM Windows, Chrome e Edge concluíram a página, mas o Servo não produziu resultado no benchmark gráfico desse runner. O [artefato Windows 0.1.1](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51609611205/artifacts/17779713700) contém o instalador, os tempos dessa VM e o modelo visual. Não compare números de Windows e Linux entre si, pois os ambientes diferem.
+Na VM Windows, Chrome e Edge concluíram a página, mas o Servo não produziu resultado no benchmark gráfico desse runner. O [artefato Windows 0.1.1](https://github.com/viniciusfattobene-pixel/servo-rust-browser/actions/runs/51628430146/artifacts/17786754442) contém o instalador, os tempos dessa VM e o modelo visual. Não compare números de Windows e Linux entre si, pois os ambientes diferem.
 
 ## Estado e limites
 
 Este protótipo tem uma janela e uma página por vez. A entrada de URL usa o título nativo da janela; [preview/index.html](preview/index.html) é um modelo visual da interface pretendida, separado da janela Rust. Algumas páginas não funcionam no Servo atual ou podem impedir/remover o selo. Ainda faltam abas, downloads, interface de permissões e uma barra de endereço desenhada no aplicativo. O projeto não adiciona telemetria, autoatualização nem requisições próprias para o selo.
 
-Os testes de navegação e dados locais ficam em [tests/navigation](tests/navigation): 11 testes passaram nas VMs. O instalador passou por testes de importação, backup, restauração e desinstalação em outra VM Windows. O artefato Windows 0.1.1 inclui uma captura do modelo visual em `modelo-interface-vm.png`. Essa imagem mostra o modelo HTML; a captura da janela real do navegador está no artefato Linux acima.
+Os testes de navegação e dados locais ficam em [tests/navigation](tests/navigation): 20 testes passaram nas VMs. O instalador passou por testes de importação, backup, restauração e desinstalação em outra VM Windows. O artefato Windows 0.1.1 inclui uma captura do modelo visual em `modelo-interface-vm.png`. Essa imagem mostra o modelo HTML; a captura da janela real do navegador está no artefato Linux acima.
 
 ## Base técnica
 
