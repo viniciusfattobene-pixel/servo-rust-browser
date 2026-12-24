@@ -2,13 +2,40 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::display::{safe_display_text, valid_profile_name};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use url::Url;
 
 const FORMAT_VERSION: u32 = 1;
+const MAX_RESTORE_BYTES: u64 = 100_000_000;
+
+fn valid_profile_id(id: &str) -> bool {
+    if id == "default" {
+        return true;
+    }
+    let Some(number) = id.strip_prefix("profile-") else {
+        return false;
+    };
+    number
+        .parse::<u64>()
+        .ok()
+        .filter(|value| *value > 0)
+        .is_some_and(|value| value.to_string() == number)
+}
+
+fn valid_bookmark_url(value: &str) -> bool {
+    let Ok(url) = Url::parse(value) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && url.host().is_some()
+        && url.as_str() == value
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Bookmark {
@@ -81,17 +108,43 @@ impl BrowserData {
     }
 
     fn parse(bytes: &[u8]) -> Result<Self, Box<dyn Error>> {
-        let data: Self = serde_json::from_slice(bytes)?;
-        if data.version != FORMAT_VERSION
-            || data.profiles.is_empty()
-            || !data
-                .profiles
-                .iter()
-                .any(|profile| profile.id == data.active_profile)
-        {
+        let mut data: Self = serde_json::from_slice(bytes)?;
+        if data.version != FORMAT_VERSION || data.profiles.is_empty() {
             return Err("arquivo de perfis inválido ou incompatível".into());
         }
+        let mut ids = HashSet::new();
+        for profile in &data.profiles {
+            if !valid_profile_id(&profile.id)
+                || !valid_profile_name(&profile.name)
+                || !ids.insert(profile.id.clone())
+                || profile
+                    .bookmarks
+                    .iter()
+                    .any(|bookmark| !valid_bookmark_url(&bookmark.url))
+            {
+                return Err("perfil ou favorito inválido no arquivo de dados".into());
+            }
+        }
+        if !ids.contains(&data.active_profile) {
+            return Err("perfil ativo não encontrado no arquivo de dados".into());
+        }
+        for profile in &mut data.profiles {
+            for bookmark in &mut profile.bookmarks {
+                bookmark.title = safe_display_text(&bookmark.title, 200);
+            }
+        }
         Ok(data)
+    }
+
+    pub(super) fn load_backup_exact(path: &Path) -> Result<Self, Box<dyn Error>> {
+        let mut bytes = Vec::new();
+        fs::File::open(path)?
+            .take(MAX_RESTORE_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_RESTORE_BYTES {
+            return Err("backup maior que 100 MB".into());
+        }
+        Self::parse(&bytes)
     }
 
     pub(super) fn save(&self, path: &Path) -> Result<(), Box<dyn Error>> {
@@ -138,8 +191,8 @@ impl BrowserData {
 
     pub(super) fn create_profile(&mut self, name: &str) -> Result<String, Box<dyn Error>> {
         let name = name.trim();
-        if name.is_empty() || name.chars().count() > 80 {
-            return Err("nome do perfil deve ter entre 1 e 80 caracteres".into());
+        if !valid_profile_name(name) {
+            return Err("nome do perfil inválido ou contém caracteres de controle".into());
         }
         let next = self
             .profiles
@@ -147,7 +200,8 @@ impl BrowserData {
             .filter_map(|profile| profile.id.strip_prefix("profile-")?.parse::<u64>().ok())
             .max()
             .unwrap_or(0)
-            + 1;
+            .checked_add(1)
+            .ok_or("limite de IDs de perfil atingido")?;
         let id = format!("profile-{next}");
         self.profiles.push(LocalProfile {
             id: id.clone(),
@@ -176,13 +230,13 @@ impl BrowserData {
         if profile.bookmarks.iter().any(|bookmark| bookmark.url == url) {
             return Ok(false);
         }
-        let title = title.trim();
+        let title = safe_display_text(title.trim(), 200);
         profile.bookmarks.push(Bookmark {
             url,
             title: if title.is_empty() {
                 parsed.host_str().unwrap_or("Página").to_owned()
             } else {
-                title.chars().take(200).collect()
+                title
             },
         });
         Ok(true)
@@ -306,14 +360,72 @@ fn find_tag_end(html: &str, start: usize) -> Option<usize> {
 }
 
 fn attribute_value(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_ascii_lowercase();
-    let start = lower.find(&format!("{name}="))? + name.len() + 1;
-    let quote = tag[start..].chars().next()?;
-    if quote != '\'' && quote != '"' {
-        return None;
+    let bytes = tag.as_bytes();
+    let mut index = bytes.iter().position(|byte| *byte == b'<')? + 1;
+    while index < bytes.len() && !bytes[index].is_ascii_whitespace() && bytes[index] != b'>' {
+        index += 1;
     }
-    let end = tag[start + 1..].find(quote)?;
-    Some(tag[start + 1..start + 1 + end].to_owned())
+    while index < bytes.len() {
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index == bytes.len() || bytes[index] == b'>' {
+            break;
+        }
+        let start = index;
+        while index < bytes.len()
+            && !bytes[index].is_ascii_whitespace()
+            && bytes[index] != b'='
+            && bytes[index] != b'>'
+        {
+            index += 1;
+        }
+        if index == start {
+            index += 1;
+            continue;
+        }
+        let attribute = &tag[start..index];
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index == bytes.len() || bytes[index] != b'=' {
+            continue;
+        }
+        index += 1;
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index == bytes.len() {
+            break;
+        }
+        let value = if bytes[index] == b'"' || bytes[index] == b'\'' {
+            let quote = bytes[index];
+            index += 1;
+            let value_start = index;
+            while index < bytes.len() && bytes[index] != quote {
+                index += 1;
+            }
+            if index == bytes.len() {
+                break;
+            }
+            let value = &tag[value_start..index];
+            index += 1;
+            value
+        } else {
+            let value_start = index;
+            while index < bytes.len()
+                && !bytes[index].is_ascii_whitespace()
+                && bytes[index] != b'>'
+            {
+                index += 1;
+            }
+            &tag[value_start..index]
+        };
+        if attribute.eq_ignore_ascii_case(name) {
+            return Some(value.to_owned());
+        }
+    }
+    None
 }
 
 fn strip_tags(value: &str) -> String {
@@ -443,4 +555,105 @@ mod tests {
         fs::remove_file(&path).unwrap();
         fs::remove_file(path.with_extension("bak")).unwrap();
     }
+
+    #[test]
+    fn rejects_profile_ids_that_escape_or_share_storage() {
+        for id in ["../outside", r"C:\outside", "profile-01"] {
+            let backup = serde_json::json!({
+                "version": 1,
+                "active_profile": id,
+                "profiles": [{"id": id, "name": "Teste", "bookmarks": []}]
+            });
+            assert!(BrowserData::parse(backup.to_string().as_bytes()).is_err());
+        }
+        let duplicate = serde_json::json!({
+            "version": 1,
+            "active_profile": "default",
+            "profiles": [
+                {"id": "default", "name": "Primeiro", "bookmarks": []},
+                {"id": "default", "name": "Segundo", "bookmarks": []}
+            ]
+        });
+        assert!(BrowserData::parse(duplicate.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn rejects_non_web_bookmarks_in_restored_json() {
+        for url in [
+            "javascript:alert(1)",
+            "file:///private.txt",
+            "https://example.com/\n",
+        ] {
+            let backup = serde_json::json!({
+                "version": 1,
+                "active_profile": "default",
+                "profiles": [{
+                    "id": "default",
+                    "name": "Padrão",
+                    "bookmarks": [{"url": url, "title": "Atalho"}]
+                }]
+            });
+            assert!(BrowserData::parse(backup.to_string().as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn imports_the_href_attribute_not_data_href_or_quoted_text() {
+        let mut data = BrowserData::default();
+        let html = r#"<A DATA-HREF="https://evil.example/" TITLE="href=https://other.example/" HREF = "https://safe.example/">Seguro</A>"#;
+        assert_eq!(data.import_html(html), 1);
+        assert_eq!(data.active_profile().bookmarks[0].url, "https://safe.example/");
+    }
+
+    #[test]
+    fn restoring_a_named_file_does_not_fall_back_to_its_sidecar() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "servo-browser-restore-test-{}-{}.json",
+            std::process::id(),
+            unique
+        ));
+        fs::write(&path, b"invalid").unwrap();
+        fs::write(
+            path.with_extension("bak"),
+            serde_json::to_vec(&BrowserData::default()).unwrap(),
+        )
+        .unwrap();
+        assert!(BrowserData::load_backup_exact(&path).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::remove_file(path.with_extension("bak")).unwrap();
+    }
+
+    #[test]
+    fn removes_direction_controls_from_restored_bookmark_titles() {
+        let backup = serde_json::json!({
+            "version": 1,
+            "active_profile": "default",
+            "profiles": [{
+                "id": "default",
+                "name": "Padrão",
+                "bookmarks": [{"url": "https://example.com/", "title": "Banco\u{202e} falso"}]
+            }]
+        });
+        let data = BrowserData::parse(backup.to_string().as_bytes()).unwrap();
+        assert_eq!(data.active_profile().bookmarks[0].title, "Banco falso");
+    }
+
+    #[test]
+    fn exhausted_profile_ids_return_an_error() {
+        let backup = serde_json::json!({
+            "version": 1,
+            "active_profile": "default",
+            "profiles": [
+                {"id": "default", "name": "Padrão", "bookmarks": []},
+                {"id": "profile-18446744073709551615", "name": "Último", "bookmarks": []}
+            ]
+        });
+        let mut data = BrowserData::parse(backup.to_string().as_bytes()).unwrap();
+        assert!(data.create_profile("Novo").is_err());
+    }
+
 }
