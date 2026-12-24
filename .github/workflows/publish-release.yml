@@ -1,0 +1,44 @@
+name: Publish validated Windows release
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Download executable validated on a Windows VM
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-vm-validated
+          path: dist
+          run-id: '51592917541'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the installer as a public GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem 'dist\ServoRustBrowser-Setup-0.1.0-x64.exe' | Select-Object -First 1).FullName
+          if (-not (Test-Path -LiteralPath $setup)) { throw 'Instalador validado não encontrado' }
+          $notes = @'
+          Versão experimental para Windows x64, compilada do commit 15c6e9c.
+
+          Inclui navegação com Servo 0.9, pesquisa no Google, perfis locais, favoritos, importação e exportação HTML e backup JSON local.
+
+          O instalador foi gerado em uma VM Windows e testado com instalação, criação de perfil, importação, backup, restauração e desinstalação. O executável ainda não tem assinatura de código. Algumas páginas podem falhar por limitações do Servo; não há sincronização online nesta versão.
+          '@
+          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
+          gh release create v0.1.0 $setup --repo $env:GITHUB_REPOSITORY --target 15c6e9c1b8b2a08fed2c896c9d46e10174171428 --title 'Servo Rust Browser 0.1.0 (experimental)' --notes-file $notesFile
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao publicar a Release' }
