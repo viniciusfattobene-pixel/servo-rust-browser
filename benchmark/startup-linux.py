@@ -63,11 +63,20 @@ def measure(number):
                         raise RuntimeError(f"browser exited early: {errors.read()[-600:]}")
                     if window_title(process.pid):
                         elapsed_ms = round((time.monotonic() - start) * 1000, 1)
-                        time.sleep(0.8)
+                        time.sleep(1.2)
                         memory = rss_kib(process.pid)
                         if number == 1:
                             with mss() as screen:
+                                frame = screen.grab(screen.monitors[1])
+                                pixels = frame.rgb
+                                sampled_colors = {
+                                    pixels[i:i + 3] for i in range(0, len(pixels) - 2, 300)
+                                }
                                 screen.shot(output=str(IMAGE))
+                            print(f"start page image: {IMAGE.stat().st_size} bytes, "
+                                  f"{len(sampled_colors)} sampled colors", flush=True)
+                            if len(sampled_colors) < 8:
+                                raise RuntimeError("start page image appears blank")
                         return {"Run": number, "TitleReadyMs": elapsed_ms, "ProcessRssKiB": memory}
                     time.sleep(0.1)
                 errors.seek(0)
@@ -88,7 +97,7 @@ def main():
         writer.writerows(results)
     for result in results:
         print(result, flush=True)
-    if not IMAGE.is_file() or IMAGE.stat().st_size < 10000:
+    if not IMAGE.is_file() or IMAGE.stat().st_size < 1024:
         raise SystemExit("start page screenshot missing or empty")
 
 
