@@ -62,22 +62,30 @@ def measure(number):
                         errors.seek(0)
                         raise RuntimeError(f"browser exited early: {errors.read()[-600:]}")
                     if window_title(process.pid):
-                        elapsed_ms = round((time.monotonic() - start) * 1000, 1)
-                        time.sleep(1.2)
-                        memory = rss_kib(process.pid)
-                        if number == 1:
-                            with mss() as screen:
+                        title_ms = round((time.monotonic() - start) * 1000, 1)
+                        paint_deadline = time.monotonic() + 10
+                        with mss() as screen:
+                            while True:
                                 frame = screen.grab(screen.monitors[1])
                                 pixels = frame.rgb
-                                sampled_colors = {
-                                    pixels[i:i + 3] for i in range(0, len(pixels) - 2, 300)
+                                colors = {
+                                    pixels[i:i + 3] for i in range(0, len(pixels) - 2, 60)
                                 }
-                                screen.shot(output=str(IMAGE))
-                            print(f"start page image: {IMAGE.stat().st_size} bytes, "
-                                  f"{len(sampled_colors)} sampled colors", flush=True)
-                            if len(sampled_colors) < 8:
-                                raise RuntimeError("start page image appears blank")
-                        return {"Run": number, "TitleReadyMs": elapsed_ms, "ProcessRssKiB": memory}
+                                if len(colors) >= 8 or time.monotonic() >= paint_deadline:
+                                    if number == 1:
+                                        screen.shot(output=str(IMAGE))
+                                    break
+                                time.sleep(0.25)
+                        print(f"run {number}: {len(colors)} sampled colors; "
+                              f"sample={sorted(c.hex() for c in colors)[:8]}", flush=True)
+                        if len(colors) < 8:
+                            raise RuntimeError("start page did not paint in 10 seconds")
+                        return {
+                            "Run": number,
+                            "TitleReadyMs": title_ms,
+                            "PaintReadyMs": round((time.monotonic() - start) * 1000, 1),
+                            "ProcessRssKiB": rss_kib(process.pid),
+                        }
                     time.sleep(0.1)
                 errors.seek(0)
                 raise RuntimeError(f"start page title was not ready in 45 seconds: {errors.read()[-600:]}")

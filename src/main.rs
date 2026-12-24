@@ -584,6 +584,7 @@ impl ApplicationHandler<WakerEvent> for App {
         *browser.webview.borrow_mut() = Some(webview);
         browser.update_title();
         browser.servo.spin_event_loop();
+        browser.window.request_redraw();
         *self = App::Running(browser);
     }
 
