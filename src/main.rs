@@ -29,8 +29,10 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Window, WindowId};
 
 mod browser_data;
+mod display;
 mod navigation;
 use browser_data::BrowserData;
+use display::safe_page_title;
 use navigation::{google_search_url, home_page_url, internal_html_url, resolve_input};
 
 const HOME: &str = "about:home";
@@ -107,7 +109,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if !path.is_file() {
                 return Err("arquivo de backup não encontrado".into());
             }
-            data = BrowserData::load(&path)?;
+            data = BrowserData::load_backup_exact(&path)?;
             data.save(&data_path)?;
             println!("Perfis e favoritos restaurados");
             return Ok(());
@@ -189,11 +191,11 @@ impl Browser {
         } else {
             let page = self.page_title.borrow();
             let page = page.as_deref().unwrap_or("Servo Rust Browser");
-            format!("{page} — {}", self.current_url.borrow())
+            format!("{} — {page}", self.current_url.borrow())
         };
         let profile = self.data.borrow().active_profile().name.clone();
         self.window
-            .set_title(&format!("{CREDIT} | {profile} | {title}"));
+            .set_title(&format!("{title} | {profile} | {CREDIT}"));
     }
 
     fn notice(&self, message: &str) {
@@ -494,7 +496,7 @@ impl servo::WebViewDelegate for Browser {
                 println!("{value}");
             }
         }
-        *self.page_title.borrow_mut() = title;
+        *self.page_title.borrow_mut() = title.map(|value| safe_page_title(&value));
         self.update_title();
     }
 
