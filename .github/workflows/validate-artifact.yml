@@ -1,0 +1,105 @@
+name: Validate Windows installer artifact
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/validate-artifact.yml]
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: GitHub Actions run that built windows-vm-results
+        required: true
+        default: '51584814018'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  validate:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download installer made by the Windows build VM
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-vm-results
+          path: dist
+          run-id: ${{ inputs.source_run_id || '51584814018' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install and test local profiles and backup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem 'dist\ServoRustBrowser-Setup-*-x64.exe' | Select-Object -First 1).FullName
+          $destination = Join-Path $env:RUNNER_TEMP 'installed-browser'
+          $install = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$destination") -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Instalação falhou: $($install.ExitCode)" }
+          $browser = Join-Path $destination 'servo-rust-browser.exe'
+          if (-not (Test-Path -LiteralPath $browser)) { throw 'Executável instalado não encontrado' }
+          $env:SERVO_BROWSER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'profile-smoke'
+          & $browser --create-profile 'Teste VM'
+          if ($LASTEXITCODE -ne 0) { throw 'Criação de perfil falhou' }
+          $sample = Join-Path $env:RUNNER_TEMP 'bookmarks.html'
+          [IO.File]::WriteAllText($sample, '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF="https://servo.org/">Servo</A></DL>')
+          & $browser --import-bookmarks $sample
+          if ($LASTEXITCODE -ne 0) { throw 'Importação de favoritos falhou' }
+          $export = Join-Path $env:RUNNER_TEMP 'exported-bookmarks.html'
+          $backup = Join-Path $env:RUNNER_TEMP 'backup.json'
+          & $browser --export-bookmarks $export
+          & $browser --backup-data $backup
+          if (-not (Test-Path $export) -or -not (Test-Path $backup)) { throw 'Exportação ou backup ausente' }
+          $env:SERVO_BROWSER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'restored-profile'
+          & $browser --restore-data $backup
+          $profiles = & $browser --list-profiles
+          if (($profiles -join [Environment]::NewLine) -notmatch 'Teste VM.*1 favoritos') { throw 'Restauração incorreta' }
+
+      - name: Benchmark the installed browser on a local page
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $server = Start-Process python -ArgumentList @('-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', $pwd.Path) -WindowStyle Hidden -PassThru
+          try {
+            Start-Sleep -Seconds 2
+            & .\benchmark\run-windows.ps1 -Url 'http://127.0.0.1:8765/benchmark/dom.html' -Runs 3 -WorkDir (Join-Path $env:RUNNER_TEMP 'benchmark-work') -OutputPath 'dist\benchmark-results.csv' -ServoExe (Join-Path $env:RUNNER_TEMP 'installed-browser\servo-rust-browser.exe')
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Capture the interface model on the VM
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+          if (-not (Test-Path $edge)) { throw 'Microsoft Edge ausente na VM' }
+          $image = Join-Path $pwd.Path 'dist\modelo-interface-vm.png'
+          $url = 'file:///' + (Join-Path $pwd.Path 'preview\index.html').Replace('\', '/')
+          $profile = Join-Path $env:RUNNER_TEMP 'preview-profile'
+          $capture = Start-Process $edge -ArgumentList @('--headless=new', '--disable-background-networking', '--disable-sync', '--no-first-run', '--window-size=1280,800', "--user-data-dir=$profile", "--screenshot=$image", $url) -WindowStyle Hidden -Wait -PassThru
+          if ($capture.ExitCode -ne 0 -or -not (Test-Path $image) -or (Get-Item $image).Length -lt 10000) { throw 'Captura visual falhou' }
+
+      - name: Uninstall test copy
+        if: always()
+        shell: pwsh
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP 'installed-browser'
+          $uninstall = Join-Path $destination 'unins000.exe'
+          if (Test-Path -LiteralPath $uninstall) {
+            $removed = Start-Process -FilePath $uninstall -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+            if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath (Join-Path $destination 'servo-rust-browser.exe'))) { throw 'Desinstalação falhou' }
+          }
+
+      - name: Save installer, benchmark, and image
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-vm-validated
+          path: |
+            dist/ServoRustBrowser-Setup-*-x64.exe
+            dist/benchmark-results.csv
+            dist/modelo-interface-vm.png
+          if-no-files-found: warn
+          retention-days: 30
