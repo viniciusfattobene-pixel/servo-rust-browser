@@ -31,9 +31,9 @@ use winit::window::{Window, WindowId};
 mod browser_data;
 mod navigation;
 use browser_data::BrowserData;
-use navigation::{google_search_url, resolve_input};
+use navigation::{google_search_url, home_page_url, internal_html_url, resolve_input};
 
-const HOME: &str = "https://www.google.com/";
+const HOME: &str = "about:home";
 const CREDIT: &str = "Project by: Vinicius Fattobene";
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -121,11 +121,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         .join("profiles")
         .join(&data.active_profile().id);
     fs::create_dir_all(&profile_dir)?;
-    let initial_url = resolve_input(&initial_input)?;
+    let home_url = home_page_url()?;
+    let initial_url = if initial_input == HOME {
+        home_url.clone()
+    } else {
+        resolve_input(&initial_input)?
+    };
     let event_loop = EventLoop::with_user_event().build()?;
     let mut app = App::Initial {
         waker: Waker(event_loop.create_proxy()),
         initial_url,
+        home_url,
         data,
         data_path,
         profile_dir,
@@ -143,6 +149,7 @@ struct Browser {
     modifiers: Cell<ModifiersState>,
     address_input: RefCell<Option<AddressInput>>,
     current_url: RefCell<String>,
+    home_url: Url,
     page_title: RefCell<Option<String>>,
     animating: Cell<bool>,
     data: RefCell<BrowserData>,
@@ -194,11 +201,7 @@ impl Browser {
     }
 
     fn open_internal_page(&self, html: String) {
-        // Em URLs data:, '+' é literal; somente formulários o interpretam como espaço.
-        let encoded: String = url::form_urlencoded::byte_serialize(html.as_bytes())
-            .collect::<String>()
-            .replace('+', "%20");
-        match Url::parse(&format!("data:text/html;charset=utf-8,{encoded}")) {
+        match internal_html_url(&html) {
             Ok(url) => {
                 if let Some(webview) = self.webview.borrow().as_ref() {
                     webview.load(url);
@@ -400,6 +403,10 @@ impl Browser {
         if down && mods.alt_key() {
             if let Some(webview) = self.webview.borrow().as_ref() {
                 match &event.logical_key {
+                    WinitKey::Named(winit::keyboard::NamedKey::Home) => {
+                        webview.load(self.home_url.clone());
+                        return;
+                    }
                     WinitKey::Named(winit::keyboard::NamedKey::ArrowLeft)
                         if webview.can_go_back() =>
                     {
@@ -471,7 +478,9 @@ impl servo::WebViewDelegate for Browser {
     }
 
     fn notify_url_changed(&self, _: WebView, url: Url) {
-        *self.current_url.borrow_mut() = if url.scheme() == "data" {
+        *self.current_url.borrow_mut() = if url == self.home_url {
+            "Página inicial".to_owned()
+        } else if url.scheme() == "data" {
             "Página interna".to_owned()
         } else {
             url.to_string()
@@ -501,6 +510,7 @@ enum App {
     Initial {
         waker: Waker,
         initial_url: Url,
+        home_url: Url,
         data: BrowserData,
         data_path: PathBuf,
         profile_dir: PathBuf,
@@ -513,6 +523,7 @@ impl ApplicationHandler<WakerEvent> for App {
         let App::Initial {
             waker,
             initial_url,
+            home_url,
             data,
             data_path,
             profile_dir,
@@ -548,7 +559,12 @@ impl ApplicationHandler<WakerEvent> for App {
             cursor: Cell::new((0.0, 0.0)),
             modifiers: Cell::new(ModifiersState::empty()),
             address_input: RefCell::new(None),
-            current_url: RefCell::new(initial_url.to_string()),
+            current_url: RefCell::new(if *initial_url == *home_url {
+                "Página inicial".to_owned()
+            } else {
+                initial_url.to_string()
+            }),
+            home_url: home_url.clone(),
             page_title: RefCell::new(None),
             animating: Cell::new(false),
             data: RefCell::new(std::mem::take(data)),
