@@ -6448,7 +6448,7 @@ dependencies = [
 
 [[package]]
 name = "servo-rust-browser"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "euclid",
  "rustls",
