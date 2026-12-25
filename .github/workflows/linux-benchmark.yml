@@ -77,6 +77,13 @@ jobs:
             env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
             "$RUNNER_TEMP/selenium-venv/bin/python" benchmark/startup-linux.py
 
+      - name: Capture Google search in Servo on the VM
+        continue-on-error: true
+        run: |
+          xvfb-run -a -s '-screen 0 1280x800x24 +extension GLX' \
+            env LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            "$RUNNER_TEMP/selenium-venv/bin/python" benchmark/google-linux.py
+
       - name: Compare Chrome, Edge, Firefox, and Servo on one local page
         run: |
           xvfb-run -a -s '-screen 0 1280x800x24 +extension GLX' \
@@ -92,6 +99,8 @@ jobs:
             benchmark-results-linux.csv
             startup-results-linux.csv
             servo-home-linux-vm.png
+            servo-google-linux-vm.png
+            google-load-linux.txt
             servo-browser-linux-vm.png
             xvfb-glxinfo.txt
           if-no-files-found: warn

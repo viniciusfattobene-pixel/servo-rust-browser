@@ -21,6 +21,7 @@ use servo::{
 use servo_config::opts::Opts;
 use url::Url;
 use webrender_api::units::DevicePoint;
+use winit::dpi::LogicalSize;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -537,7 +538,11 @@ impl ApplicationHandler<WakerEvent> for App {
         opts.config_dir = Some(profile_dir.clone());
         let display_handle = event_loop.display_handle().expect("display indisponível");
         let window = event_loop
-            .create_window(Window::default_attributes().with_title(CREDIT))
+            .create_window(
+                Window::default_attributes()
+                    .with_title(CREDIT)
+                    .with_inner_size(LogicalSize::new(1180.0, 720.0)),
+            )
             .expect("falha ao criar janela");
         let window_handle = window.window_handle().expect("janela indisponível");
         let rendering_context = Rc::new(
